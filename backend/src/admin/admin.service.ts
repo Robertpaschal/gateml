@@ -163,7 +163,11 @@ export class AdminService {
         where: { id },
         include: {
           subscription: true,
-          apiKeys:      { where: { revokedAt: null }, orderBy: { createdAt: 'asc' } },
+          apiKeys:      {
+            where:   { revokedAt: null },
+            orderBy: { createdAt: 'asc' },
+            select:  { id: true, name: true, keyPrefix: true, type: true, createdAt: true, lastUsedAt: true },
+          },
           usageRecords: { orderBy: { month: 'desc' }, take: 6 },
           _count:       { select: { requestLogs: true, prompts: true } },
         },

@@ -102,9 +102,12 @@ describe('BillingService', () => {
 
     it('allows unlimited for ENTERPRISE plan', async () => {
       mockPrisma.user.findUnique.mockResolvedValue({ id: 'u1', plan: 'ENTERPRISE', payAsYouGo: false, useManaged: true });
+      // Far past every FREE and PRO limit: ENTERPRISE limits are -1, so nothing is refused or charged.
+      mockPrisma.usageRecord.findUnique.mockResolvedValue({ requests: 10_000_000, tokensUsed: 10_000_000_000 });
       const result = await service.checkQuota('u1');
-      expect(result).toMatchObject({ useManaged: true, isPaygOverage: false });
-      expect(mockPrisma.usageRecord.findUnique).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ useManaged: true, isPaygOverage: false, plan: 'ENTERPRISE' });
+      expect(mockEmail.sendQuotaWarning).not.toHaveBeenCalled();
+      expect(mockEmail.sendQuotaExceeded).not.toHaveBeenCalled();
     });
 
     it('fires quota warning at 80%', async () => {
@@ -119,20 +122,24 @@ describe('BillingService', () => {
   // ── incrementUsage ──────────────────────────────────────────────────────────
 
   describe('incrementUsage', () => {
-    it('upserts with paygRequests increment when isPaygOverage is true', async () => {
+    it('counts the request toward the monthly quota and never marks pay-as-you-go', async () => {
       mockPrisma.usageRecord.upsert.mockResolvedValue({});
-      await service.incrementUsage('u1', true);
+      await service.incrementUsage('u1');
+      const call = mockPrisma.usageRecord.upsert.mock.calls[0][0];
+      expect(call.update).toMatchObject({ requests: { increment: 1 } });
+      expect(call.update).not.toHaveProperty('paygRequests');
+      expect(call.create).toMatchObject({ requests: 1 });
+    });
+  });
+
+  describe('markPaygRequest', () => {
+    it('adds one pay-as-you-go request without counting a second quota request', async () => {
+      mockPrisma.usageRecord.upsert.mockResolvedValue({});
+      await service.markPaygRequest('u1');
       const call = mockPrisma.usageRecord.upsert.mock.calls[0][0];
       expect(call.update).toMatchObject({ paygRequests: { increment: 1 } });
-      expect(call.create).toMatchObject({ paygRequests: 1 });
-    });
-
-    it('upserts without paygRequests when isPaygOverage is false', async () => {
-      mockPrisma.usageRecord.upsert.mockResolvedValue({});
-      await service.incrementUsage('u1', false);
-      const call = mockPrisma.usageRecord.upsert.mock.calls[0][0];
-      expect(call.update).not.toHaveProperty('paygRequests');
-      expect(call.create).toMatchObject({ paygRequests: 0 });
+      expect(call.update).not.toHaveProperty('requests');
+      expect(call.create).toMatchObject({ requests: 0, paygRequests: 1 });
     });
   });
 

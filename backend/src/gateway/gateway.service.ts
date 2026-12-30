@@ -1,5 +1,4 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
-import { createHash } from 'crypto';
 import { ConfigService }        from '@nestjs/config';
 import { OpenAIProxy }          from './proxy/openai.proxy';
 import { AnthropicProxy }       from './proxy/anthropic.proxy';
@@ -17,6 +16,7 @@ import { PLAN_LIMITS, PlanKey } from '../billing/plan-limits';
 import { isModelAllowedForManagedTier, allowedModelsForTier, getModelTier } from './model-tiers';
 import { LLMProvider }          from '@prisma/client';
 import { ApiKeyContext }         from '../auth/decorators/api-key-context.decorator';
+import { buildResponseCacheKey } from './cache-key';
 
 const CACHE_TTL_SECS = 3600; // 1 hour
 
@@ -45,29 +45,6 @@ export class GatewayService {
     private readonly billing:   BillingService,
     private readonly config:    ConfigService,
   ) {}
-
-  /**
-   * Cache key covers all fields that determine response content.
-   * Returns null when the request is non-cacheable (streaming, non-zero temperature).
-   */
-  private buildCacheKey(req: Record<string, unknown>): string | null {
-    // Never cache streaming responses — they're delivered as SSE, not JSON
-    if (req.stream === true) return null;
-
-    // Only cache deterministic requests (temperature 0 or not set)
-    const temp = req.temperature as number | undefined | null;
-    if (temp !== undefined && temp !== null && temp !== 0) return null;
-
-    const fingerprint = JSON.stringify({
-      model:      req.model,
-      messages:   req.messages,
-      max_tokens: req.max_tokens ?? null,
-      top_p:      req.top_p ?? null,
-      system:     req.system ?? null,
-    });
-    const hash = createHash('sha256').update(fingerprint).digest('hex');
-    return `gateml:resp:v1:${hash}`;
-  }
 
   /** Returns GateML's own API key for a provider if configured, else null. */
   private getManagedKey(provider: 'openai' | 'anthropic' | 'google'): string | null {
@@ -112,7 +89,7 @@ export class GatewayService {
     void this.billing.incrementUsage(ctx.userId);
 
     // ── Cache check (deterministic requests only) ─────────────────────────────
-    const cacheKey = this.buildCacheKey(req);
+    const cacheKey = buildResponseCacheKey(req, ctx.userId);
     if (cacheKey) {
       const hit = await this.cache.get<CachedResponse>(cacheKey);
       if (hit) {

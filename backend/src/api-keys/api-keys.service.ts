@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { randomBytes }   from 'crypto';
+import { generateApiKey, hashApiKey } from '../common/api-key-hash';
 import { KeyType }       from '@prisma/client';
 
 @Injectable()
@@ -16,14 +16,14 @@ export class ApiKeysService {
   }
 
   async create(userId: string, name: string, type: KeyType) {
-    const raw       = `gml-sk-${type === 'TEST' ? 'test' : 'live'}_${randomBytes(24).toString('hex')}`;
-    const keyPrefix = raw.slice(0, 20);
+    const { raw, keyPrefix, keyHash } = generateApiKey(type);
 
     const apiKey = await this.prisma.apiKey.create({
-      data: { userId, name, key: raw, keyPrefix, type },
+      data:   { userId, name, keyHash, keyPrefix, type },
+      select: { id: true, userId: true, name: true, keyPrefix: true, type: true, createdAt: true, lastUsedAt: true, revokedAt: true },
     });
 
-    // Return full key once — it is never returned again
+    // Return the full key once. Only its hash is stored, so it can never be shown again.
     return { ...apiKey, key: raw };
   }
 
@@ -35,10 +35,10 @@ export class ApiKeysService {
 
   /** Called by ApiKeyGuard — validates key and updates lastUsedAt. */
   async validateAndTouch(key: string) {
-    const apiKey = await this.prisma.apiKey.findFirst({
-      where: { key, revokedAt: null },
+    const apiKey = await this.prisma.apiKey.findUnique({
+      where: { keyHash: hashApiKey(key) },
     });
-    if (!apiKey) return null;
+    if (!apiKey || apiKey.revokedAt) return null;
 
     // Fire-and-forget timestamp update
     this.prisma.apiKey

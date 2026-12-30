@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService }        from '../prisma/prisma.service';
 import { FirebaseAdminService } from '../firebase/firebase-admin.service';
 import { EmailService }         from '../email/email.service';
+import { generateApiKey } from '../common/api-key-hash';
 
 interface UpsertUserDto {
   firebaseUid:    string;
@@ -65,18 +66,15 @@ export class UsersService {
 
   /** Give new users a test key + live key + default routing config in Firestore. */
   private async provisionDefaultKeys(userId: string) {
-    const { randomBytes } = await import('crypto');
-    const makeKey = (type: 'test' | 'live') => `gml-sk-${type}_${randomBytes(24).toString('hex')}`;
-
-    const testKey = makeKey('test');
-    const liveKey = makeKey('live');
+    const test = generateApiKey('TEST');
+    const live = generateApiKey('LIVE');
 
     await this.prisma.$transaction([
       this.prisma.apiKey.create({
-        data: { userId, name: 'Default', key: testKey, keyPrefix: testKey.slice(0, 20), type: 'TEST' },
+        data: { userId, name: 'Default', keyHash: test.keyHash, keyPrefix: test.keyPrefix, type: 'TEST' },
       }),
       this.prisma.apiKey.create({
-        data: { userId, name: 'Default', key: liveKey, keyPrefix: liveKey.slice(0, 20), type: 'LIVE' },
+        data: { userId, name: 'Default', keyHash: live.keyHash, keyPrefix: live.keyPrefix, type: 'LIVE' },
       }),
     ]);
 
@@ -89,6 +87,6 @@ export class UsersService {
       ],
     });
 
-    return { testKey, liveKey };
+    return { testKey: test.raw, liveKey: live.raw };
   }
 }
